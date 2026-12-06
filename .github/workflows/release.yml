@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and publish Windows installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "Sub10 v__VERSION__"
+          releaseBody: |
+            ## What's New in Sub10 v__VERSION__
+
+            - **Instant `<10 MB` Discord Compression:** Smart bitrate + resolution/FPS scaling with automatic size-guard retry so every clip fits under Discord's free upload limit.
+            - **Zero-Friction `Ctrl+V` Clipboard:** Copies the finished `.mp4` directly to the Windows clipboard (`CF_HDROP`) — just paste straight into Discord or Telegram.
+            - **9:16 TikTok / YouTube Shorts Modes:** Choose **9:16 Crop** (clean full-screen center crop) or **9:16 Blur** (full 16:9 frame over blurred background).
+            - **OBS Multi-Track Audio Mixer:** Toggle and mix Game, Mic, and Discord audio tracks cleanly without volume loss.
+            - **GPU Hardware Acceleration:** Auto-detects NVIDIA `NVENC`, AMD `AMF`, and Intel `QSV` (with `libx264` fallback).
+            - **One-Click FFmpeg Setup & Tray Watcher:** Watches OBS, ShadowPlay, ReLive, Steam, and Medal folders from the system tray (`Ctrl+Shift+S`).
+
+            > Download the `.exe` or `.msi` installer from **Assets** below.
+          releaseDraft: false
+          prerelease: false

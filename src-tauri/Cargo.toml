@@ -1,0 +1,39 @@
+[package]
+name = "sub10"
+version = "0.1.0"
+description = "Instant gaming clip trimmer and sub-10MB Discord compressor"
+authors = ["Enchizavr"]
+license = "MIT"
+repository = "https://github.com/Enchizavr/Sub10"
+edition = "2021"
+
+[lib]
+name = "sub10_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+notify = "8"
+directories = "6"
+trash = "5"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "native-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_Shell",
+] }
