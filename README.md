@@ -22,6 +22,11 @@
   <h3>
     <a href="https://github.com/Enchizavr/Sub10/releases/latest">⬇️ Download Sub10 for Windows</a>
   </h3>
+
+  <br />
+
+  <img src="docs/demo.gif" alt="Sub10 Demo — Trim, Compress under 10 MB, Ctrl+V into Discord" width="860" />
+  <p><sub>Trim → <code>9:16 Crop</code> or <code>16:9</code> → Compress under 10 MB with NVENC → <code>Ctrl+V</code> into Discord (<a href="docs/screenshot.png">Full-resolution screenshot</a>)</sub></p>
 </div>
 
 ---

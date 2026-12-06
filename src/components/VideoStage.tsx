@@ -6,6 +6,7 @@ import type { AspectMode, ClipMetadata } from "../types";
 interface VideoStageProps {
   metadata: ClipMetadata | null;
   previewUrl: string | null;
+  posterUrl?: string;
   isProxy: boolean;
   isLoading: boolean;
   trimStart: number;
@@ -24,6 +25,7 @@ interface VideoStageProps {
 export function VideoStage({
   metadata,
   previewUrl,
+  posterUrl,
   isProxy,
   isLoading,
   trimStart,
@@ -108,6 +110,7 @@ export function VideoStage({
               ref={videoRef}
               key={previewUrl}
               src={previewUrl}
+              poster={posterUrl}
               className="max-w-full max-h-full object-contain"
               playsInline
               onPlay={() => onPlayingChange(true)}
