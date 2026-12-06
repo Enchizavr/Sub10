@@ -65,7 +65,8 @@ Gamers record hundreds of gigabytes of replays with **OBS Replay Buffer**, **NVI
   - **9:16 Crop:** Drag & resize the main **Gameplay** crop box plus an optional second **Cam / Minimap** box (`Top` or `Bottom` split stack) with 1-click corner presets (`Facecam BL`, `Minimap TL`, `Minimap BR`).
   - **9:16 Blur:** Keeps the full 16:9 gameplay frame centered over a smooth blurred background (with optional **Cam / Minimap** overlay).
 - **Flexible Size Presets:** `Discord <10 MB` (Free), `25 MB` (Basic), `50 MB` (Nitro), `100 MB` (Max), **`Custom MB`** (`1`–`500 MB`), and `Lossless Trim`.
-- **Built-in Update Checker & Support:** Checks GitHub Releases for new versions and includes direct links in the About modal.
+- **Export History & Multi-Clip Batch Queue:** Queue multiple clips/trims and encode them sequentially, or switch to the **History** tab to re-copy any past export (`Ctrl+V`) in one click.
+- **One-Click Update Installer & Tray Auto-Start:** Checks GitHub Releases, downloads & launches the new installer directly from **About**, and can launch minimized to the tray on Windows startup.
 - **OBS Multi-Track Audio Mixer:** Detects every embedded audio stream (`Track 1 Game`, `Track 2 Mic`, etc.) and mixes selected tracks via `amix` with `normalize=0` so nobody's voice gets quieted.
 - **GPU Hardware Acceleration:** Automatically benchmarks and uses NVIDIA `h264_nvenc`, AMD `h264_amf`, or Intel `h264_qsv` (with automatic `libx264` CPU fallback).
 - **Handles `.mkv`, `HEVC`, and `AV1`:** Instant lossless `.mkv` → `.mp4` remux for preview scrubbing plus automatic proxy fallback if WebView2 cannot decode a codec natively.
@@ -129,7 +130,7 @@ pnpm tauri build
 
 - [x] **v0.1.0:** Tray + folder watcher (`OBS`, `ShadowPlay`, `ReLive`, `Steam`, `Medal`), `<10 MB` / `25 MB` / `50 MB` / `Lossless` presets, OBS multi-track audio mixer, `9:16 Crop` & `9:16 Blur`, `CF_HDROP` clipboard paste, Recycle Bin cleanup.
 - [x] **v0.2.0:** Interactive dual-box `9:16` editor (draggable gameplay crop + separate webcam/minimap overlay box), `100 MB` & `Custom MB` presets, built-in update checker, DonationAlerts support.
-- [ ] **v0.3.0:** Trim history, multi-clip queue, and one-click in-app auto-installer.
+- [x] **v0.3.0:** Export history tab, multi-clip batch queue, one-click in-app update installer, and Windows startup in tray.
 
 ---
 

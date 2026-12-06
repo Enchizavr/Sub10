@@ -22,6 +22,8 @@ import {
   type EncodePreset,
   type EncodeProgressEvent,
   type EncodeResult,
+  type ExportHistoryItem,
+  type QueuedEncodeItem,
   type SystemStatus,
   type UpdateCheckResult,
   type VerticalLayout,
@@ -68,6 +70,9 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [history, setHistory] = useState<ExportHistoryItem[]>([]);
+  const [queue, setQueue] = useState<QueuedEncodeItem[]>([]);
+  const [isRunningQueue, setIsRunningQueue] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
@@ -139,6 +144,12 @@ export function App() {
           selectAndLoadClip(list[0].path);
         }
         api
+          .getExportHistory()
+          .then((h) => {
+            if (mounted) setHistory(h);
+          })
+          .catch(() => {});
+        api
           .checkForUpdates()
           .then((info) => {
             if (mounted) setUpdateInfo(info);
@@ -159,6 +170,13 @@ export function App() {
 
     listen("clips-updated", () => {
       refreshClips();
+    }).then((u) => unlisteners.push(u));
+
+    listen("history-updated", () => {
+      api
+        .getExportHistory()
+        .then(setHistory)
+        .catch(() => {});
     }).then((u) => unlisteners.push(u));
 
     listen("focus-latest-clip", async () => {
@@ -380,6 +398,97 @@ export function App() {
     }
   };
 
+  const handleAddToQueue = useCallback(() => {
+    if (!metadata) return;
+    const item: QueuedEncodeItem = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      sourceName: metadata.fileName,
+      status: "pending",
+      request: {
+        sourcePath: metadata.path,
+        startSecs: trimStart,
+        endSecs: trimEnd,
+        preset,
+        aspect,
+        audioIndices: [...selectedAudio],
+        copyToClipboard: status?.settings.autoCopyClipboard ?? true,
+        customTargetMb: preset === "custom" ? customTargetMb : undefined,
+        verticalLayout:
+          aspect === "vertical916_crop" || aspect === "vertical916_blur"
+            ? {
+                ...verticalLayout,
+                mainCrop: { ...verticalLayout.mainCrop },
+                overlayCrop: { ...verticalLayout.overlayCrop },
+              }
+            : undefined,
+      },
+    };
+    setQueue((prev) => [...prev, item]);
+  }, [
+    metadata,
+    trimStart,
+    trimEnd,
+    preset,
+    aspect,
+    selectedAudio,
+    status?.settings.autoCopyClipboard,
+    customTargetMb,
+    verticalLayout,
+  ]);
+
+  const handleRunQueue = useCallback(async () => {
+    if (isRunningQueue || isEncoding) return;
+    const snapshot = queue.filter((q) => q.status !== "done");
+    if (snapshot.length === 0) return;
+
+    setIsRunningQueue(true);
+    setIsEncoding(true);
+    try {
+      for (const item of snapshot) {
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === item.id ? { ...q, status: "encoding", error: undefined } : q
+          )
+        );
+        setEncodeProgress({ percent: 0, speed: "Starting...", attempt: 1 });
+        try {
+          const res = await api.startEncode(item.request);
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: "done",
+                    outputSizeBytes: res.sizeBytes,
+                    outputPath: res.outputPath,
+                  }
+                : q
+            )
+          );
+          setEncodeResult(res);
+        } catch (err) {
+          const msg = String(err);
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: "error", error: msg } : q
+            )
+          );
+          if (msg.toLowerCase().includes("cancelled")) {
+            break;
+          }
+        }
+      }
+      api
+        .getExportHistory()
+        .then(setHistory)
+        .catch(() => {});
+    } finally {
+      setIsRunningQueue(false);
+      setIsEncoding(false);
+      setEncodeProgress(null);
+    }
+  }, [isRunningQueue, isEncoding, queue]);
+
   const handleTrashOriginal = async () => {
     if (!metadata) return;
     try {
@@ -425,9 +534,34 @@ export function App() {
         <main className="flex-1 min-h-0 flex">
           <ClipsSidebar
             clips={clips}
+            history={history}
             selectedPath={selectedPath}
             onSelectClip={selectAndLoadClip}
             onOpenFile={handleOpenFile}
+            onCopyHistoryItem={async (p) => {
+              try {
+                await api.copyToClipboard(p);
+              } catch (err) {
+                showError(String(err));
+              }
+            }}
+            onRevealHistoryItem={(p) => api.revealInExplorer(p)}
+            onRemoveHistoryItem={async (id) => {
+              try {
+                const updated = await api.removeExportHistory(id);
+                setHistory(updated);
+              } catch (err) {
+                showError(String(err));
+              }
+            }}
+            onClearHistory={async () => {
+              try {
+                await api.clearExportHistory();
+                setHistory([]);
+              } catch (err) {
+                showError(String(err));
+              }
+            }}
           />
 
           <section className="flex-1 min-w-0 p-3 flex flex-col gap-3">
@@ -513,6 +647,14 @@ export function App() {
                   }}
                   onRevealOutput={(p) => api.revealInExplorer(p)}
                   onTrashOriginal={handleTrashOriginal}
+                  queue={queue}
+                  isRunningQueue={isRunningQueue}
+                  onAddToQueue={handleAddToQueue}
+                  onRunQueue={handleRunQueue}
+                  onRemoveQueueItem={(id) =>
+                    setQueue((prev) => prev.filter((q) => q.id !== id))
+                  }
+                  onClearQueue={() => setQueue([])}
                 />
               </>
             )}

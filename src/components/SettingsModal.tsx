@@ -197,6 +197,23 @@ export function SettingsModal({
                 className="accent-indigo-500 w-4 h-4"
               />
             </label>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">
+                Launch minimized to tray on Windows startup
+              </span>
+              <input
+                type="checkbox"
+                checked={draft.startWithWindows}
+                onChange={(e) =>
+                  setDraft((d) => ({
+                    ...d,
+                    startWithWindows: e.target.checked,
+                  }))
+                }
+                className="accent-indigo-500 w-4 h-4"
+              />
+            </label>
           </div>
         </div>
 

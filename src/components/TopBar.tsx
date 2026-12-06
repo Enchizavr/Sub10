@@ -41,7 +41,7 @@ export function TopBar({
         </div>
 
         <span className="text-xs px-2 py-0.5 rounded-full bg-[#181d29] border border-[#262f42] text-slate-400">
-          v0.2
+          v0.3
         </span>
 
         {status?.ffmpegReady && (

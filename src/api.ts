@@ -7,6 +7,7 @@ import type {
   EncodePreset,
   EncodeRequest,
   EncodeResult,
+  ExportHistoryItem,
   LoadedClip,
   SystemStatus,
   UpdateCheckResult,
@@ -42,6 +43,11 @@ export const api = {
   saveSettings: (newSettings: AppSettings) =>
     invoke<SystemStatus>("save_settings", { newSettings }),
   checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  installUpdate: (url: string) => invoke<void>("install_update", { url }),
+  getExportHistory: () => invoke<ExportHistoryItem[]>("get_export_history"),
+  removeExportHistory: (id: string) =>
+    invoke<ExportHistoryItem[]>("remove_export_history", { id }),
+  clearExportHistory: () => invoke<void>("clear_export_history"),
 };
 
 export function formatBytes(bytes: number): string {

@@ -3,8 +3,10 @@ import {
   ClipboardCopy,
   Crop,
   FolderOpen,
+  ListPlus,
   Monitor,
   PictureInPicture2,
+  Play,
   RotateCcw,
   Smartphone,
   Sparkles,
@@ -23,6 +25,7 @@ import {
   type EncodeProgressEvent,
   type EncodeResult,
   type EncoderKind,
+  type QueuedEncodeItem,
   type VerticalLayout,
 } from "../types";
 
@@ -49,6 +52,12 @@ interface ExportControlsProps {
   onCopyAgain: (path: string) => void;
   onRevealOutput: (path: string) => void;
   onTrashOriginal: () => void;
+  queue: QueuedEncodeItem[];
+  isRunningQueue: boolean;
+  onAddToQueue: () => void;
+  onRunQueue: () => void;
+  onRemoveQueueItem: (id: string) => void;
+  onClearQueue: () => void;
 }
 
 const PRESETS: { id: EncodePreset; label: string; sub: string }[] = [
@@ -83,6 +92,12 @@ export function ExportControls({
   onCopyAgain,
   onRevealOutput,
   onTrashOriginal,
+  queue,
+  isRunningQueue,
+  onAddToQueue,
+  onRunQueue,
+  onRemoveQueueItem,
+  onClearQueue,
 }: ExportControlsProps) {
   const [confirmTrash, setConfirmTrash] = useState(false);
 
@@ -384,26 +399,138 @@ export function ExportControls({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmTrash(false);
-                onStartEncode();
-              }}
-              className="h-9 px-4 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/25 flex items-center gap-2 transition cursor-pointer"
-            >
-              <ClipboardCopy className="w-4 h-4" />
-              <span>
-                {preset === "discord_10mb"
-                  ? "Compress & Copy for Discord"
-                  : preset === "lossless_trim"
-                  ? "Trim & Copy Clip"
-                  : "Compress & Copy Clip"}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onAddToQueue}
+                disabled={isRunningQueue}
+                className="h-9 px-3 rounded-lg bg-[#161c28] hover:bg-[#1e2638] border border-[#2a344b] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                title="Add trimmed clip to batch export queue"
+              >
+                <ListPlus className="w-4 h-4 text-indigo-400" />
+                <span>+ Queue</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmTrash(false);
+                  onStartEncode();
+                }}
+                className="h-9 px-4 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/25 flex items-center gap-2 transition cursor-pointer"
+              >
+                <ClipboardCopy className="w-4 h-4" />
+                <span>
+                  {preset === "discord_10mb"
+                    ? "Compress & Copy for Discord"
+                    : preset === "lossless_trim"
+                    ? "Trim & Copy Clip"
+                    : "Compress & Copy Clip"}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>
+
+      {/* Batch Queue Strip */}
+      {queue.length > 0 && (
+        <div className="rounded-lg bg-[#121722] border border-[#242e45] p-2.5 space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-slate-200">
+              Batch Export Queue ({queue.length})
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClearQueue}
+                disabled={isRunningQueue}
+                className="px-2 py-0.5 rounded bg-[#181f2e] hover:bg-[#212a3e] text-slate-400 hover:text-slate-200 text-[11px] cursor-pointer disabled:opacity-50"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={onRunQueue}
+                disabled={
+                  isRunningQueue ||
+                  isEncoding ||
+                  queue.every((q) => q.status === "done")
+                }
+                className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-white" />
+                <span>
+                  {isRunningQueue
+                    ? "Running Queue..."
+                    : `Run Queue (${
+                        queue.filter((q) => q.status !== "done").length
+                      })`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 max-h-24 overflow-y-auto">
+            {queue.map((item) => {
+              const span = (
+                item.request.endSecs - item.request.startSecs
+              ).toFixed(1);
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#0d111a] border border-[#1d2538] text-[11px]"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-slate-200 truncate max-w-[180px]">
+                      {item.sourceName}
+                    </span>
+                    <span className="text-slate-500 font-mono">{span}s</span>
+                    <span className="text-slate-400">
+                      {item.request.aspect === "original"
+                        ? "16:9"
+                        : item.request.aspect === "vertical916_crop"
+                        ? "9:16 Crop"
+                        : "9:16 Blur"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.status === "pending" && (
+                      <span className="text-slate-400">Pending</span>
+                    )}
+                    {item.status === "encoding" && (
+                      <span className="text-indigo-300 font-medium">
+                        Encoding...
+                      </span>
+                    )}
+                    {item.status === "done" && (
+                      <span className="text-emerald-400 font-semibold">
+                        Done ({formatBytes(item.outputSizeBytes ?? 0)})
+                      </span>
+                    )}
+                    {item.status === "error" && (
+                      <span className="text-rose-400" title={item.error}>
+                        Failed
+                      </span>
+                    )}
+
+                    {!isRunningQueue && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveQueueItem(item.id)}
+                        className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Post-encode Success Banner */}
       {result && !isEncoding && (

@@ -1,15 +1,21 @@
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   CheckCircle2,
+  Download,
   ExternalLink,
   Heart,
   RefreshCw,
   X,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { SystemStatus, UpdateCheckResult } from "../types";
+import type {
+  SystemStatus,
+  UpdateCheckResult,
+  UpdateDownloadProgress,
+} from "../types";
 
 interface AboutModalProps {
   status: SystemStatus | null;
@@ -29,6 +35,21 @@ export function AboutModal({
 }: AboutModalProps) {
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [installProgress, setInstallProgress] =
+    useState<UpdateDownloadProgress | null>(null);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen<UpdateDownloadProgress>("update-download-progress", (e) => {
+      setInstallProgress(e.payload);
+    }).then((u) => {
+      unlisten = u;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const handleCheckUpdates = async () => {
     setChecking(true);
@@ -40,6 +61,18 @@ export function AboutModal({
       setCheckError(String(err));
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.installerUrl || installing) return;
+    setInstalling(true);
+    setCheckError(null);
+    try {
+      await api.installUpdate(updateInfo.installerUrl);
+    } catch (err) {
+      setCheckError(String(err));
+      setInstalling(false);
     }
   };
 
@@ -58,7 +91,7 @@ export function AboutModal({
               <Zap className="w-3.5 h-3.5 text-white fill-white" />
             </div>
             <h2 className="text-sm font-semibold text-slate-100">
-              About Sub10 v0.2.0
+              About Sub10 v0.3.0
             </h2>
           </div>
           <button
@@ -101,14 +134,14 @@ export function AboutModal({
             </div>
           </div>
 
-          {/* Update checker */}
+          {/* Update checker & 1-click installer */}
           <div className="rounded-xl bg-[#151a26] border border-[#222a3d] p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-200">Updates</span>
               <button
                 type="button"
                 onClick={handleCheckUpdates}
-                disabled={checking}
+                disabled={checking || installing}
                 className="px-2.5 py-1 rounded-md bg-[#1d2436] hover:bg-[#252e45] border border-[#2d3752] text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
@@ -123,19 +156,53 @@ export function AboutModal({
             )}
 
             {updateInfo && !checkError && (
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="space-y-2 text-[11px]">
                 {updateInfo.hasUpdate ? (
                   <>
-                    <span className="text-emerald-300 font-medium">
-                      New version v{updateInfo.latestVersion} is available!
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => openExternal(updateInfo.releaseUrl)}
-                      className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      Download <ExternalLink className="w-3 h-3" />
-                    </button>
+                    <div className="flex items-center justify-between">
+                      <span className="text-emerald-300 font-medium">
+                        New version v{updateInfo.latestVersion} is available!
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openExternal(updateInfo.releaseUrl)}
+                        className="text-slate-400 hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+                      >
+                        Release Notes <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    {installing ? (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-emerald-200">
+                          <span>
+                            {installProgress?.status || "Downloading..."}
+                          </span>
+                          <span className="font-mono">
+                            {installProgress?.percent ?? 0}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 bg-[#1e2638] rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-150"
+                            style={{ width: `${installProgress?.percent ?? 5}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      updateInfo.installerUrl && (
+                        <button
+                          type="button"
+                          onClick={handleInstallUpdate}
+                          className="w-full h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>
+                            Download &amp; Install v{updateInfo.latestVersion}
+                          </span>
+                        </button>
+                      )
+                    )}
                   </>
                 ) : (
                   <span className="text-slate-400 flex items-center gap-1.5">

@@ -1,6 +1,9 @@
+use crate::clipboard::strip_verbatim_prefix;
+use crate::ffmpeg::apply_no_window;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -10,6 +13,8 @@ pub struct AppSettings {
     pub default_preset: String,
     pub auto_copy_clipboard: bool,
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub start_with_windows: bool,
     pub preferred_encoder: String,
     pub global_hotkey: String,
 }
@@ -68,6 +73,7 @@ impl Default for AppSettings {
             default_preset: "discord_10mb".to_string(),
             auto_copy_clipboard: true,
             minimize_to_tray: true,
+            start_with_windows: false,
             preferred_encoder: "auto".to_string(),
             global_hotkey: "Ctrl+Shift+S".to_string(),
         }
@@ -105,4 +111,39 @@ pub fn save_settings_to_disk(settings: &AppSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("Failed to write settings: {e}"))
+}
+
+#[cfg(windows)]
+pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    let mut cmd = Command::new("reg.exe");
+    apply_no_window(&mut cmd);
+
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Failed to resolve executable path: {e}"))?;
+        let exe_clean = strip_verbatim_prefix(&exe);
+        let value = format!("\"{exe_clean}\" --minimized");
+        let out = cmd
+            .args(["add", RUN_KEY, "/v", "Sub10", "/t", "REG_SZ", "/d", &value, "/f"])
+            .output()
+            .map_err(|e| format!("Failed to invoke reg.exe: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Failed to enable Windows startup: {}", err.trim()));
+        }
+    } else {
+        let out = cmd
+            .args(["delete", RUN_KEY, "/v", "Sub10", "/f"])
+            .output()
+            .map_err(|e| format!("Failed to invoke reg.exe: {e}"))?;
+        // reg delete returns 1 if the key did not exist, which is fine
+        let _ = out;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn apply_windows_autostart(_enabled: bool) -> Result<(), String> {
+    Ok(())
 }

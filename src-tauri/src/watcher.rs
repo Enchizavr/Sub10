@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
@@ -108,25 +109,42 @@ pub fn scan_clips(watch_dirs: &[String], limit: usize) -> Vec<ClipEntry> {
 
 pub struct ClipWatcher {
     watcher: Mutex<Option<RecommendedWatcher>>,
+    stop_flag: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl ClipWatcher {
     pub fn new() -> Self {
         Self {
             watcher: Mutex::new(None),
+            stop_flag: Mutex::new(None),
         }
     }
 
     pub fn update_watch_dirs(&self, app: AppHandle, dirs: &[String]) {
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.stop_flag.lock() {
+            if let Some(prev) = guard.take() {
+                prev.store(true, Ordering::Relaxed);
+            }
+            *guard = Some(Arc::clone(&stop));
+        }
+
         let pending_emit: Arc<Mutex<Option<(std::time::Instant, Option<String>)>>> =
             Arc::new(Mutex::new(None));
         let pending_worker = Arc::clone(&pending_emit);
         let app_for_thread = app.clone();
+        let stop_worker = Arc::clone(&stop);
 
         // Debounce thread: waits 1.5s after last filesystem event before notifying UI
         std::thread::spawn(move || {
             loop {
+                if stop_worker.load(Ordering::Relaxed) {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(400));
+                if stop_worker.load(Ordering::Relaxed) {
+                    break;
+                }
                 let trigger = {
                     let mut guard = match pending_worker.lock() {
                         Ok(g) => g,

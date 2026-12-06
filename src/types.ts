@@ -41,6 +41,7 @@ export interface AppSettings {
   defaultPreset: string;
   autoCopyClipboard: boolean;
   minimizeToTray: boolean;
+  startWithWindows: boolean;
   preferredEncoder: string;
   globalHotkey: string;
 }
@@ -143,5 +144,36 @@ export interface UpdateCheckResult {
   latestVersion: string;
   hasUpdate: boolean;
   releaseUrl: string;
+  installerUrl: string | null;
   notes: string;
+}
+
+export interface UpdateDownloadProgress {
+  percent: number;
+  status: string;
+}
+
+export interface ExportHistoryItem {
+  id: string;
+  sourceName: string;
+  outputPath: string;
+  sizeBytes: number;
+  durationSecs: number;
+  preset: string;
+  aspect: string;
+  encoderUsed: string;
+  createdMs: number;
+  exists: boolean;
+}
+
+export type QueueStatus = "pending" | "encoding" | "done" | "error";
+
+export interface QueuedEncodeItem {
+  id: string;
+  sourceName: string;
+  request: EncodeRequest;
+  status: QueueStatus;
+  outputSizeBytes?: number;
+  outputPath?: string;
+  error?: string;
 }

@@ -1,6 +1,7 @@
 mod clipboard;
 mod encoder;
 mod ffmpeg;
+mod history;
 mod media_server;
 mod settings;
 mod watcher;
@@ -14,14 +15,19 @@ use ffmpeg::{
     download_ffmpeg, find_ffmpeg, generate_thumbnails, prepare_preview, probe_clip, ClipMetadata,
     FfmpegPaths,
 };
+use futures_util::StreamExt;
+use history::{append_history, clear_history, load_history, remove_history_item, ExportHistoryItem};
 use media_server::MediaServer;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use settings::{load_settings, save_settings_to_disk, AppSettings};
+use settings::{
+    apply_windows_autostart, load_settings, save_settings_to_disk, temp_cache_dir, AppSettings,
+};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -225,7 +231,21 @@ pub struct UpdateCheckResult {
     pub latest_version: String,
     pub has_update: bool,
     pub release_url: String,
+    pub installer_url: Option<String>,
     pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateDownloadProgress {
+    percent: u32,
+    status: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,6 +253,27 @@ struct GithubReleaseResponse {
     tag_name: String,
     html_url: String,
     body: Option<String>,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+fn pick_windows_installer(assets: &[GithubAsset]) -> Option<String> {
+    let valid = |url: &str| {
+        url.starts_with("https://github.com/Enchizavr/Sub10/")
+            || url.starts_with("https://objects.githubusercontent.com/")
+    };
+    if let Some(exe) = assets.iter().find(|a| {
+        let lower = a.name.to_ascii_lowercase();
+        lower.ends_with("-setup.exe") && valid(&a.browser_download_url)
+    }) {
+        return Some(exe.browser_download_url.clone());
+    }
+    assets
+        .iter()
+        .find(|a| {
+            a.name.to_ascii_lowercase().ends_with(".msi") && valid(&a.browser_download_url)
+        })
+        .map(|a| a.browser_download_url.clone())
 }
 
 fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
@@ -279,14 +320,114 @@ async fn check_for_updates() -> Result<UpdateCheckResult, String> {
 
     let latest_clean = parsed.tag_name.trim_start_matches('v').to_string();
     let has_update = semver_is_newer(&current, &latest_clean);
+    let installer_url = pick_windows_installer(&parsed.assets);
 
     Ok(UpdateCheckResult {
         current_version: current,
         latest_version: latest_clean,
         has_update,
         release_url: parsed.html_url,
+        installer_url,
         notes: parsed.body.unwrap_or_default(),
     })
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
+    let allowed = url.starts_with("https://github.com/Enchizavr/Sub10/")
+        || url.starts_with("https://objects.githubusercontent.com/");
+    if !allowed {
+        return Err("Refusing update download from untrusted host".to_string());
+    }
+
+    let updates_dir = temp_cache_dir().join("updates");
+    std::fs::create_dir_all(&updates_dir)
+        .map_err(|e| format!("Failed to create updates folder: {e}"))?;
+
+    let is_msi = url.to_ascii_lowercase().ends_with(".msi");
+    let installer_path = updates_dir.join(if is_msi {
+        "Sub10-installer.msi"
+    } else {
+        "Sub10-setup.exe"
+    });
+
+    let _ = app.emit(
+        "update-download-progress",
+        UpdateDownloadProgress {
+            percent: 0,
+            status: "Downloading update...".to_string(),
+        },
+    );
+
+    let client = reqwest::Client::builder()
+        .user_agent("Sub10-Updater")
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Update download failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Update server returned HTTP {}", resp.status()));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&installer_path)
+        .map_err(|e| format!("Failed creating installer file: {e}"))?;
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u32 = 0;
+    let mut stream = resp.bytes_stream();
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Download error: {e}"))?;
+        file.write_all(&chunk)
+            .map_err(|e| format!("Disk write error: {e}"))?;
+        downloaded += chunk.len() as u64;
+        if total > 0 {
+            let pct = ((downloaded as f64 / total as f64) * 100.0).round() as u32;
+            if pct != last_pct {
+                last_pct = pct;
+                let _ = app.emit(
+                    "update-download-progress",
+                    UpdateDownloadProgress {
+                        percent: pct.min(99),
+                        status: "Downloading installer...".to_string(),
+                    },
+                );
+            }
+        }
+    }
+    drop(file);
+
+    let _ = app.emit(
+        "update-download-progress",
+        UpdateDownloadProgress {
+            percent: 100,
+            status: "Launching installer...".to_string(),
+        },
+    );
+
+    #[cfg(windows)]
+    {
+        if is_msi {
+            Command::new("msiexec")
+                .arg("/i")
+                .arg(&installer_path)
+                .spawn()
+                .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
+        } else {
+            Command::new(&installer_path)
+                .spawn()
+                .map_err(|e| format!("Failed to launch setup installer: {e}"))?;
+        }
+    }
+
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -334,7 +475,55 @@ async fn start_encode(
     .await;
 
     *state.encode_cancel.lock().await = None;
+
+    if let Ok(ref encode_res) = res {
+        let dur = (request.end_secs - request.start_secs).max(0.2);
+        let preset_str = serde_json::to_value(request.preset)
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| "discord_10mb".to_string());
+        let aspect_str = serde_json::to_value(request.aspect)
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| "original".to_string());
+        let created_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+
+        let item = ExportHistoryItem {
+            id: uuid::Uuid::new_v4().to_string(),
+            source_name: metadata.file_name.clone(),
+            output_path: encode_res.output_path.clone(),
+            size_bytes: encode_res.size_bytes,
+            duration_secs: dur,
+            preset: preset_str,
+            aspect: aspect_str,
+            encoder_used: encode_res.encoder_used.clone(),
+            created_ms,
+            exists: true,
+        };
+        if append_history(item).is_ok() {
+            let _ = app.emit("history-updated", ());
+        }
+    }
+
     res
+}
+
+#[tauri::command]
+fn get_export_history() -> Vec<ExportHistoryItem> {
+    load_history()
+}
+
+#[tauri::command]
+fn remove_export_history(id: String) -> Result<Vec<ExportHistoryItem>, String> {
+    remove_history_item(&id)
+}
+
+#[tauri::command]
+fn clear_export_history() -> Result<(), String> {
+    clear_history()
 }
 
 #[tauri::command]
@@ -396,6 +585,11 @@ async fn save_settings(
         if !new_settings.global_hotkey.trim().is_empty() {
             let _ = register_global_shortcut(&app, &new_settings.global_hotkey);
         }
+    }
+
+    let prev_autostart = state.settings.lock().await.start_with_windows;
+    if prev_autostart != new_settings.start_with_windows {
+        apply_windows_autostart(new_settings.start_with_windows)?;
     }
 
     *state.settings.lock().await = new_settings;
@@ -495,6 +689,12 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
+            if std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -529,6 +729,10 @@ pub fn run() {
             trash_file,
             save_settings,
             check_for_updates,
+            install_update,
+            get_export_history,
+            remove_export_history,
+            clear_export_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sub10");
