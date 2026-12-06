@@ -28,9 +28,32 @@
 
   <br />
 
-  <img src="docs/demo.gif" alt="Sub10 Demo — Trim, Compress under 10 MB, Ctrl+V into Discord" width="860" />
-  <p><sub>Trim → <code>9:16 Crop</code> or <code>16:9</code> → Compress under 10 MB with NVENC → <code>Ctrl+V</code> into Discord (<a href="docs/screenshot.png">Full-resolution screenshot</a>)</sub></p>
+  <img src="docs/demo.gif" alt="Sub10 v0.3.0 Demo — Trim, Dual-Box 9:16, Batch Queue, Compress under 10 MB, Ctrl+V into Discord" width="860" />
+  <p><sub>Trim → Dual-Box <code>9:16 Crop</code> or <code>16:9</code> → Batch Queue → Compress under 10 MB with NVENC → <code>Ctrl+V</code> into Discord</sub></p>
 </div>
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/screenshot.png">
+        <img src="docs/screenshot.png" alt="Sub10 v0.3.0 Main Workspace — Sub-10 MB Clipboard Ready" />
+      </a>
+      <br />
+      <sub><b>Main Workspace:</b> Instant &lt;10 MB compression &amp; <code>Ctrl+V</code> clipboard</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/dualbox-preview.png">
+        <img src="docs/dualbox-preview.png" alt="Sub10 v0.3.0 Interactive Dual-Box 9:16 Editor" />
+      </a>
+      <br />
+      <sub><b>Dual-Box 9:16 Editor:</b> Draggable Gameplay + Cam/Minimap boxes</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
