@@ -9,6 +9,7 @@ import type {
   EncodeResult,
   LoadedClip,
   SystemStatus,
+  UpdateCheckResult,
 } from "./types";
 
 export const api = {
@@ -28,6 +29,7 @@ export const api = {
     preset: EncodePreset;
     aspect: AspectMode;
     hasAudio: boolean;
+    customTargetMb?: number;
   }) => invoke<EncodePlan>("preview_encode_plan", params),
   startEncode: (request: EncodeRequest) =>
     invoke<EncodeResult>("start_encode", { request }),
@@ -39,6 +41,7 @@ export const api = {
   trashFile: (path: string) => invoke<void>("trash_file", { path }),
   saveSettings: (newSettings: AppSettings) =>
     invoke<SystemStatus>("save_settings", { newSettings }),
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
 };
 
 export function formatBytes(bytes: number): string {

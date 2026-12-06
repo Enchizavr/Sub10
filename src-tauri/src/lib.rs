@@ -15,7 +15,8 @@ use ffmpeg::{
     FfmpegPaths,
 };
 use media_server::MediaServer;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use settings::{load_settings, save_settings_to_disk, AppSettings};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -203,8 +204,89 @@ fn preview_encode_plan(
     preset: EncodePreset,
     aspect: AspectMode,
     has_audio: bool,
+    custom_target_mb: Option<f64>,
 ) -> EncodePlan {
-    calculate_encode_plan(duration_secs, width, height, fps, preset, aspect, has_audio)
+    calculate_encode_plan(
+        duration_secs,
+        width,
+        height,
+        fps,
+        preset,
+        aspect,
+        has_audio,
+        custom_target_mb,
+    )
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub notes: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubReleaseResponse {
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+}
+
+fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
+    let cleaned = raw.trim().trim_start_matches('v').split('-').next()?;
+    let mut parts = cleaned.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn semver_is_newer(current: &str, latest: &str) -> bool {
+    match (parse_semver_triplet(current), parse_semver_triplet(latest)) {
+        (Some(c), Some(l)) => l > c,
+        _ => false,
+    }
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .user_agent(format!("Sub10/{current}"))
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let resp = client
+        .get("https://api.github.com/repos/Enchizavr/Sub10/releases/latest")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach GitHub: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub returned HTTP {}", resp.status()));
+    }
+
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read GitHub response: {e}"))?;
+    let parsed: GithubReleaseResponse =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid GitHub JSON: {e}"))?;
+
+    let latest_clean = parsed.tag_name.trim_start_matches('v').to_string();
+    let has_update = semver_is_newer(&current, &latest_clean);
+
+    Ok(UpdateCheckResult {
+        current_version: current,
+        latest_version: latest_clean,
+        has_update,
+        release_url: parsed.html_url,
+        notes: parsed.body.unwrap_or_default(),
+    })
 }
 
 #[tauri::command]
@@ -446,7 +528,22 @@ pub fn run() {
             reveal_in_explorer,
             trash_file,
             save_settings,
+            check_for_updates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sub10");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::semver_is_newer;
+
+    #[test]
+    fn test_semver_is_newer() {
+        assert!(semver_is_newer("0.1.0", "0.2.0"));
+        assert!(semver_is_newer("0.2.0", "v0.2.1"));
+        assert!(semver_is_newer("0.2.0", "1.0.0"));
+        assert!(!semver_is_newer("0.2.0", "0.2.0"));
+        assert!(!semver_is_newer("0.2.0", "v0.1.9"));
+    }
 }

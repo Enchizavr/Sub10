@@ -4,6 +4,8 @@ import {
   Crop,
   FolderOpen,
   Monitor,
+  PictureInPicture2,
+  RotateCcw,
   Smartphone,
   Sparkles,
   Trash2,
@@ -12,14 +14,16 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { formatBytes } from "../api";
-import type {
-  AspectMode,
-  AudioTrackInfo,
-  EncodePlan,
-  EncodePreset,
-  EncodeProgressEvent,
-  EncodeResult,
-  EncoderKind,
+import {
+  DEFAULT_VERTICAL_LAYOUT,
+  type AspectMode,
+  type AudioTrackInfo,
+  type EncodePlan,
+  type EncodePreset,
+  type EncodeProgressEvent,
+  type EncodeResult,
+  type EncoderKind,
+  type VerticalLayout,
 } from "../types";
 
 interface ExportControlsProps {
@@ -28,8 +32,12 @@ interface ExportControlsProps {
   onToggleAudio: (audioIdx: number) => void;
   preset: EncodePreset;
   onChangePreset: (preset: EncodePreset) => void;
+  customTargetMb: number;
+  onChangeCustomTargetMb: (mb: number) => void;
   aspect: AspectMode;
   onChangeAspect: (aspect: AspectMode) => void;
+  verticalLayout: VerticalLayout;
+  onChangeVerticalLayout: (next: VerticalLayout) => void;
   plan: EncodePlan | null;
   activeEncoder: EncoderKind;
   isEncoding: boolean;
@@ -44,10 +52,12 @@ interface ExportControlsProps {
 }
 
 const PRESETS: { id: EncodePreset; label: string; sub: string }[] = [
-  { id: "discord_10mb", label: "Discord <10 MB", sub: "No Nitro" },
-  { id: "discord_25mb", label: "25 MB", sub: "Nitro Basic" },
+  { id: "discord_10mb", label: "Discord <10 MB", sub: "Free" },
+  { id: "discord_25mb", label: "25 MB", sub: "Basic" },
   { id: "discord_50mb", label: "50 MB", sub: "Nitro" },
-  { id: "lossless_trim", label: "Lossless", sub: "Stream Copy" },
+  { id: "discord_100mb", label: "100 MB", sub: "Max" },
+  { id: "custom", label: "Custom", sub: "MB" },
+  { id: "lossless_trim", label: "Lossless", sub: "Copy" },
 ];
 
 export function ExportControls({
@@ -56,8 +66,12 @@ export function ExportControls({
   onToggleAudio,
   preset,
   onChangePreset,
+  customTargetMb,
+  onChangeCustomTargetMb,
   aspect,
   onChangeAspect,
+  verticalLayout,
+  onChangeVerticalLayout,
   plan,
   activeEncoder,
   isEncoding,
@@ -81,9 +95,11 @@ export function ExportControls({
       ? "QSV"
       : "x264";
 
+  const isVertical = aspect === "vertical916_crop" || aspect === "vertical916_blur";
+
   return (
-    <div className="shrink-0 bg-[#0e1118] border border-[#1f2636] rounded-xl p-3.5 space-y-3">
-      {/* Row 1: Audio Mixer + Presets + Aspect */}
+    <div className="shrink-0 bg-[#0e1118] border border-[#1f2636] rounded-xl p-3.5 space-y-2.5">
+      {/* Row 1: Audio Mixer + Aspect Ratio */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Multi-track OBS audio mixer */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -164,8 +180,125 @@ export function ExportControls({
         </div>
       </div>
 
+      {/* Optional 9:16 Dual-Box Layout Toolbar */}
+      {isVertical && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#121722] border border-[#212a3d] text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeVerticalLayout({
+                  ...verticalLayout,
+                  overlayEnabled: !verticalLayout.overlayEnabled,
+                })
+              }
+              className={`px-2.5 py-1 rounded-md border flex items-center gap-1.5 transition cursor-pointer ${
+                verticalLayout.overlayEnabled
+                  ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-200 font-medium"
+                  : "bg-[#171d2b] border-[#263046] text-slate-300 hover:text-white"
+              }`}
+              title="Add a second draggable crop box for facecam or minimap"
+            >
+              <PictureInPicture2 className="w-3.5 h-3.5" />
+              <span>
+                {verticalLayout.overlayEnabled ? "Cam / Minimap: ON" : "+ Cam / Minimap"}
+              </span>
+            </button>
+
+            {verticalLayout.overlayEnabled && (
+              <>
+                <div className="flex items-center bg-[#0d111a] p-0.5 rounded-md border border-[#232b3d]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeVerticalLayout({
+                        ...verticalLayout,
+                        overlayPosition: "top",
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded text-[11px] cursor-pointer ${
+                      verticalLayout.overlayPosition === "top"
+                        ? "bg-emerald-600 text-white font-medium"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Top
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeVerticalLayout({
+                        ...verticalLayout,
+                        overlayPosition: "bottom",
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded text-[11px] cursor-pointer ${
+                      verticalLayout.overlayPosition === "bottom"
+                        ? "bg-emerald-600 text-white font-medium"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Bottom
+                  </button>
+                </div>
+
+                <span className="text-[11px] text-slate-500 hidden sm:inline">
+                  Snap:
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeVerticalLayout({
+                      ...verticalLayout,
+                      overlayCrop: { x: 0.02, y: 0.68, w: 0.24, h: 0.28 },
+                    })
+                  }
+                  className="px-2 py-0.5 rounded bg-[#181f2e] hover:bg-[#222b40] border border-[#28324a] text-[11px] text-slate-300 cursor-pointer"
+                >
+                  Facecam BL
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeVerticalLayout({
+                      ...verticalLayout,
+                      overlayCrop: { x: 0.02, y: 0.03, w: 0.22, h: 0.28 },
+                    })
+                  }
+                  className="px-2 py-0.5 rounded bg-[#181f2e] hover:bg-[#222b40] border border-[#28324a] text-[11px] text-slate-300 cursor-pointer"
+                >
+                  Minimap TL
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeVerticalLayout({
+                      ...verticalLayout,
+                      overlayCrop: { x: 0.76, y: 0.68, w: 0.22, h: 0.28 },
+                    })
+                  }
+                  className="px-2 py-0.5 rounded bg-[#181f2e] hover:bg-[#222b40] border border-[#28324a] text-[11px] text-slate-300 cursor-pointer"
+                >
+                  Minimap BR
+                </button>
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onChangeVerticalLayout({ ...DEFAULT_VERTICAL_LAYOUT })}
+            className="px-2 py-1 rounded bg-[#171d2b] hover:bg-[#20283b] border border-[#263046] text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+            title="Reset crop boxes"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
+          </button>
+        </div>
+      )}
+
       {/* Row 2: Preset selector + Live Plan + Primary CTA */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {PRESETS.map((p) => {
             const active = preset === p.id;
@@ -174,7 +307,7 @@ export function ExportControls({
                 key={p.id}
                 type="button"
                 onClick={() => onChangePreset(p.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs border transition cursor-pointer flex items-center gap-1.5 ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs border transition cursor-pointer flex items-center gap-1.5 ${
                   active
                     ? "bg-indigo-500/20 border-indigo-400 text-slate-100 font-semibold"
                     : "bg-[#141923] border-[#232b3d] text-slate-400 hover:text-slate-200"
@@ -185,11 +318,30 @@ export function ExportControls({
               </button>
             );
           })}
+
+          {preset === "custom" && (
+            <div className="flex items-center gap-1 bg-[#141923] border border-indigo-500/40 rounded-lg px-2 h-8">
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={customTargetMb}
+                onChange={(e) => {
+                  const val = Number.parseFloat(e.target.value);
+                  if (Number.isFinite(val)) {
+                    onChangeCustomTargetMb(Math.min(500, Math.max(1, val)));
+                  }
+                }}
+                className="w-12 bg-transparent text-xs text-slate-100 font-mono focus:outline-none text-right"
+              />
+              <span className="text-[11px] text-slate-400">MB</span>
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-3 ml-auto">
+        <div className="flex items-center gap-2.5 ml-auto">
           {plan && (
-            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-300 bg-[#141923] border border-[#232b3d] px-3 py-1.5 rounded-lg">
+            <div className="hidden xl:flex items-center gap-2 text-xs text-slate-300 bg-[#141923] border border-[#232b3d] px-3 py-1.5 rounded-lg">
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
               {plan.isLossless && aspect === "original" ? (
                 <span>Direct Stream Copy · Original Quality</span>

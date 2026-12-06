@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { AboutModal } from "./components/AboutModal";
 import { ClipsSidebar } from "./components/ClipsSidebar";
 import { ExportControls } from "./components/ExportControls";
 import { FfmpegBanner } from "./components/FfmpegBanner";
@@ -10,17 +11,20 @@ import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { TrimTimeline } from "./components/TrimTimeline";
 import { VideoStage } from "./components/VideoStage";
-import type {
-  AppSettings,
-  AspectMode,
-  ClipEntry,
-  ClipMetadata,
-  DownloadProgressPayload,
-  EncodePlan,
-  EncodePreset,
-  EncodeProgressEvent,
-  EncodeResult,
-  SystemStatus,
+import {
+  DEFAULT_VERTICAL_LAYOUT,
+  type AppSettings,
+  type AspectMode,
+  type ClipEntry,
+  type ClipMetadata,
+  type DownloadProgressPayload,
+  type EncodePlan,
+  type EncodePreset,
+  type EncodeProgressEvent,
+  type EncodeResult,
+  type SystemStatus,
+  type UpdateCheckResult,
+  type VerticalLayout,
 } from "./types";
 
 export function App() {
@@ -42,7 +46,11 @@ export function App() {
 
   const [selectedAudio, setSelectedAudio] = useState<number[]>([0]);
   const [preset, setPreset] = useState<EncodePreset>("discord_10mb");
+  const [customTargetMb, setCustomTargetMb] = useState<number>(15);
   const [aspect, setAspect] = useState<AspectMode>("original");
+  const [verticalLayout, setVerticalLayout] = useState<VerticalLayout>(() => ({
+    ...DEFAULT_VERTICAL_LAYOUT,
+  }));
   const [encodePlan, setEncodePlan] = useState<EncodePlan | null>(null);
 
   const [isEncoding, setIsEncoding] = useState(false);
@@ -58,6 +66,8 @@ export function App() {
   );
 
   const [showSettings, setShowSettings] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
@@ -128,6 +138,12 @@ export function App() {
         if (mounted && st.ffmpegReady && list.length > 0) {
           selectAndLoadClip(list[0].path);
         }
+        api
+          .checkForUpdates()
+          .then((info) => {
+            if (mounted) setUpdateInfo(info);
+          })
+          .catch(() => {});
       } catch (err) {
         if (mounted) showError(String(err));
       }
@@ -197,10 +213,19 @@ export function App() {
         preset,
         aspect,
         hasAudio: selectedAudio.length > 0 && metadata.audioTracks.length > 0,
+        customTargetMb: preset === "custom" ? customTargetMb : undefined,
       })
       .then(setEncodePlan)
       .catch(() => {});
-  }, [metadata, trimStart, trimEnd, preset, aspect, selectedAudio]);
+  }, [
+    metadata,
+    trimStart,
+    trimEnd,
+    preset,
+    customTargetMb,
+    aspect,
+    selectedAudio,
+  ]);
 
   const handleOpenFile = useCallback(async () => {
     const selected = await open({
@@ -239,6 +264,11 @@ export function App() {
         aspect,
         audioIndices: selectedAudio,
         copyToClipboard: status?.settings.autoCopyClipboard ?? true,
+        customTargetMb: preset === "custom" ? customTargetMb : undefined,
+        verticalLayout:
+          aspect === "vertical916_crop" || aspect === "vertical916_blur"
+            ? verticalLayout
+            : undefined,
       });
       setEncodeResult(res);
     } catch (err) {
@@ -256,7 +286,9 @@ export function App() {
     trimStart,
     trimEnd,
     preset,
+    customTargetMb,
     aspect,
+    verticalLayout,
     selectedAudio,
     status?.settings.autoCopyClipboard,
     showError,
@@ -370,8 +402,10 @@ export function App() {
       <TopBar
         status={status}
         isRefreshing={isRefreshing}
+        updateInfo={updateInfo}
         onRefresh={() => refreshClips()}
         onOpenSettings={() => setShowSettings(true)}
+        onOpenAbout={() => setShowAbout(true)}
       />
 
       {errorToast && (
@@ -407,6 +441,8 @@ export function App() {
               currentTime={currentTime}
               isPlaying={isPlaying}
               aspect={aspect}
+              verticalLayout={verticalLayout}
+              onChangeVerticalLayout={setVerticalLayout}
               isDraggingFile={isDraggingFile}
               onTimeUpdate={setCurrentTime}
               onPlayingChange={setIsPlaying}
@@ -454,8 +490,12 @@ export function App() {
                   }
                   preset={preset}
                   onChangePreset={setPreset}
+                  customTargetMb={customTargetMb}
+                  onChangeCustomTargetMb={setCustomTargetMb}
                   aspect={aspect}
                   onChangeAspect={setAspect}
+                  verticalLayout={verticalLayout}
+                  onChangeVerticalLayout={setVerticalLayout}
                   plan={encodePlan}
                   activeEncoder={status?.activeEncoder ?? "cpu"}
                   isEncoding={isEncoding}
@@ -486,6 +526,15 @@ export function App() {
           detectedEncoders={status.detectedEncoders}
           onClose={() => setShowSettings(false)}
           onSave={handleSaveSettings}
+        />
+      )}
+
+      {showAbout && (
+        <AboutModal
+          status={status}
+          updateInfo={updateInfo}
+          onUpdateInfo={setUpdateInfo}
+          onClose={() => setShowAbout(false)}
         />
       )}
     </div>

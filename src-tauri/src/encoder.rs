@@ -74,25 +74,36 @@ pub enum EncodePreset {
     Discord25Mb,
     #[serde(rename = "discord_50mb")]
     Discord50Mb,
+    #[serde(rename = "discord_100mb")]
+    Discord100Mb,
+    #[serde(rename = "custom")]
+    Custom,
     #[serde(rename = "lossless_trim")]
     LosslessTrim,
 }
 
 impl EncodePreset {
-    pub fn target_mb(&self) -> Option<f64> {
+    pub fn target_mb(&self, custom_mb: Option<f64>) -> Option<f64> {
         match self {
             EncodePreset::Discord10Mb => Some(9.5),
             EncodePreset::Discord25Mb => Some(24.0),
             EncodePreset::Discord50Mb => Some(48.0),
+            EncodePreset::Discord100Mb => Some(96.0),
+            EncodePreset::Custom => Some(custom_mb.unwrap_or(15.0).clamp(1.0, 500.0)),
             EncodePreset::LosslessTrim => None,
         }
     }
 
-    pub fn hard_cap_bytes(&self) -> Option<u64> {
+    pub fn hard_cap_bytes(&self, custom_mb: Option<f64>) -> Option<u64> {
         match self {
             EncodePreset::Discord10Mb => Some((9.95 * 1024.0 * 1024.0) as u64),
             EncodePreset::Discord25Mb => Some((24.9 * 1024.0 * 1024.0) as u64),
             EncodePreset::Discord50Mb => Some((49.8 * 1024.0 * 1024.0) as u64),
+            EncodePreset::Discord100Mb => Some((99.5 * 1024.0 * 1024.0) as u64),
+            EncodePreset::Custom => {
+                let mb = custom_mb.unwrap_or(15.0).clamp(1.0, 500.0);
+                Some((mb * 1.03 * 1024.0 * 1024.0) as u64)
+            }
             EncodePreset::LosslessTrim => None,
         }
     }
@@ -106,6 +117,33 @@ pub enum AspectMode {
     Vertical916Crop,
     #[serde(rename = "vertical916_blur")]
     Vertical916Blur,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizedRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OverlayPosition {
+    #[serde(rename = "top")]
+    Top,
+    #[serde(rename = "bottom")]
+    Bottom,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerticalLayout {
+    pub main_crop: NormalizedRect,
+    pub overlay_enabled: bool,
+    pub overlay_crop: NormalizedRect,
+    pub overlay_position: OverlayPosition,
+    pub overlay_height_ratio: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,6 +171,10 @@ pub struct EncodeRequest {
     pub aspect: AspectMode,
     pub audio_indices: Vec<usize>,
     pub copy_to_clipboard: bool,
+    #[serde(default)]
+    pub custom_target_mb: Option<f64>,
+    #[serde(default)]
+    pub vertical_layout: Option<VerticalLayout>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -194,6 +236,26 @@ fn round_even(val: u32) -> u32 {
     v.max(2)
 }
 
+pub fn sanitize_crop_rect(rect: &NormalizedRect, src_w: u32, src_h: u32) -> (u32, u32, u32, u32) {
+    let sw = src_w.max(16);
+    let sh = src_h.max(16);
+    let nx = if rect.x.is_finite() { rect.x.clamp(0.0, 0.96) } else { 0.0 };
+    let ny = if rect.y.is_finite() { rect.y.clamp(0.0, 0.96) } else { 0.0 };
+    let nw = if rect.w.is_finite() { rect.w.clamp(0.04, 1.0 - nx) } else { 1.0 - nx };
+    let nh = if rect.h.is_finite() { rect.h.clamp(0.04, 1.0 - ny) } else { 1.0 - ny };
+
+    let mut x = ((nx * sw as f64).round() as u32).min(sw.saturating_sub(2));
+    let mut y = ((ny * sh as f64).round() as u32).min(sh.saturating_sub(2));
+    x = (x / 2) * 2;
+    y = (y / 2) * 2;
+
+    let max_w = (sw - x).max(2);
+    let max_h = (sh - y).max(2);
+    let w = round_even(((nw * sw as f64).round() as u32).clamp(2, max_w)).min(max_w);
+    let h = round_even(((nh * sh as f64).round() as u32).clamp(2, max_h)).min(max_h);
+    (x, y, w.max(2), h.max(2))
+}
+
 pub fn calculate_encode_plan(
     duration_secs: f64,
     src_w: u32,
@@ -202,6 +264,7 @@ pub fn calculate_encode_plan(
     preset: EncodePreset,
     aspect: AspectMode,
     has_audio: bool,
+    custom_target_mb: Option<f64>,
 ) -> EncodePlan {
     let duration = duration_secs.max(0.25);
     let safe_w = if src_w >= 16 { src_w } else { 1920 };
@@ -223,7 +286,7 @@ pub fn calculate_encode_plan(
         };
     }
 
-    let target_mb = preset.target_mb().unwrap_or(48.0);
+    let target_mb = preset.target_mb(custom_target_mb).unwrap_or(48.0);
     let target_bytes = (target_mb * 1024.0 * 1024.0 * 0.95) as u64;
 
     let audio_kbps: u32 = if !has_audio {
@@ -318,6 +381,8 @@ fn build_output_path(export_dir: &Path, source_path: &Path, preset: EncodePreset
         (EncodePreset::Discord10Mb, _) => "sub10",
         (EncodePreset::Discord25Mb, _) => "sub25",
         (EncodePreset::Discord50Mb, _) => "sub50",
+        (EncodePreset::Discord100Mb, _) => "sub100",
+        (EncodePreset::Custom, _) => "custom",
     };
     let unique = &uuid::Uuid::new_v4().to_string()[..6];
     export_dir.join(format!("{sanitized}_{tag}_{unique}.mp4"))
@@ -352,6 +417,7 @@ pub async fn encode_clip(
         req.preset,
         req.aspect,
         has_audio,
+        req.custom_target_mb,
     );
 
     let output_path = build_output_path(export_dir, Path::new(&req.source_path), req.preset, req.aspect);
@@ -402,7 +468,7 @@ pub async fn encode_clip(
         .len();
 
     // Size guard auto-retry if output exceeds hard cap (e.g. 9.95 MB)
-    if let Some(cap) = req.preset.hard_cap_bytes() {
+    if let Some(cap) = req.preset.hard_cap_bytes(req.custom_target_mb) {
         if size_bytes > cap && !plan.is_lossless {
             retried = true;
             let scale_factor = ((cap as f64 * 0.90) / (size_bytes as f64)).clamp(0.45, 0.88);
@@ -534,19 +600,65 @@ async fn run_ffmpeg_attempt(
                 format!("[0:v:0]scale={w}:{h}:flags=lanczos,fps={}[vout]", plan.target_fps)
             }
             AspectMode::Vertical916Crop => {
-                format!(
-                    "[0:v:0]fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1[vout]",
-                    fps = plan.target_fps
-                )
+                if let Some(layout) = req.vertical_layout.as_ref() {
+                    let (mx, my, mw, mh) = sanitize_crop_rect(&layout.main_crop, metadata.width, metadata.height);
+                    if layout.overlay_enabled {
+                        let (ox, oy, ow, oh) = sanitize_crop_rect(&layout.overlay_crop, metadata.width, metadata.height);
+                        let ov_h = round_even((h as f64 * layout.overlay_height_ratio.clamp(0.18, 0.45)).round() as u32);
+                        let main_h = (h - ov_h).max(2);
+                        let (top_lbl, bot_lbl) = match layout.overlay_position {
+                            OverlayPosition::Top => ("ovout", "mainout"),
+                            OverlayPosition::Bottom => ("mainout", "ovout"),
+                        };
+                        format!(
+                            "[0:v:0]fps={fps},split=2[smain][sov];\
+                             [smain]crop={mw}:{mh}:{mx}:{my},scale={w}:{main_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{main_h},setsar=1[mainout];\
+                             [sov]crop={ow}:{oh}:{ox}:{oy},scale={w}:{ov_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{ov_h},setsar=1[ovout];\
+                             [{top_lbl}][{bot_lbl}]vstack=inputs=2[vout]",
+                            fps = plan.target_fps
+                        )
+                    } else {
+                        format!(
+                            "[0:v:0]fps={fps},crop={mw}:{mh}:{mx}:{my},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1[vout]",
+                            fps = plan.target_fps
+                        )
+                    }
+                } else {
+                    format!(
+                        "[0:v:0]fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1[vout]",
+                        fps = plan.target_fps
+                    )
+                }
             }
             AspectMode::Vertical916Blur => {
-                format!(
-                    "[0:v:0]fps={fps},split=2[fg][bg];\
-                     [bg]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=22:8[bgblur];\
-                     [fg]scale={w}:-2:force_original_aspect_ratio=decrease[fgscaled];\
-                     [bgblur][fgscaled]overlay=(W-w)/2:(H-h)/2[vout]",
-                    fps = plan.target_fps
-                )
+                if let Some(layout) = req.vertical_layout.as_ref().filter(|l| l.overlay_enabled) {
+                    let (ox, oy, ow, oh) = sanitize_crop_rect(&layout.overlay_crop, metadata.width, metadata.height);
+                    let ov_box_w = round_even((w as f64 * 0.56).round() as u32);
+                    let ov_box_h = round_even((h as f64 * 0.22).round() as u32);
+                    let ov_x = (w - ov_box_w) / 2;
+                    let margin_y = (h as f64 * 0.045).round() as u32;
+                    let ov_y = match layout.overlay_position {
+                        OverlayPosition::Top => margin_y,
+                        OverlayPosition::Bottom => h.saturating_sub(ov_box_h + margin_y),
+                    };
+                    format!(
+                        "[0:v:0]fps={fps},split=3[fg][bg][ov];\
+                         [bg]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=22:8[bgblur];\
+                         [fg]scale={w}:-2:force_original_aspect_ratio=decrease[fgscaled];\
+                         [ov]crop={ow}:{oh}:{ox}:{oy},scale={ov_box_w}:{ov_box_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={ov_box_w}:{ov_box_h},setsar=1[ovscaled];\
+                         [bgblur][fgscaled]overlay=(W-w)/2:(H-h)/2[mid];\
+                         [mid][ovscaled]overlay={ov_x}:{ov_y}[vout]",
+                        fps = plan.target_fps
+                    )
+                } else {
+                    format!(
+                        "[0:v:0]fps={fps},split=2[fg][bg];\
+                         [bg]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=22:8[bgblur];\
+                         [fg]scale={w}:-2:force_original_aspect_ratio=decrease[fgscaled];\
+                         [bgblur][fgscaled]overlay=(W-w)/2:(H-h)/2[vout]",
+                        fps = plan.target_fps
+                    )
+                }
             }
         };
 
@@ -753,6 +865,14 @@ mod tests {
             r#""discord_50mb""#
         );
         assert_eq!(
+            serde_json::to_string(&EncodePreset::Discord100Mb).unwrap(),
+            r#""discord_100mb""#
+        );
+        assert_eq!(
+            serde_json::to_string(&EncodePreset::Custom).unwrap(),
+            r#""custom""#
+        );
+        assert_eq!(
             serde_json::to_string(&EncodePreset::LosslessTrim).unwrap(),
             r#""lossless_trim""#
         );
@@ -771,6 +891,27 @@ mod tests {
     }
 
     #[test]
+    fn test_sanitize_crop_rect_bounds_and_even() {
+        let (x, y, w, h) = sanitize_crop_rect(
+            &NormalizedRect {
+                x: 0.99,
+                y: -0.2,
+                w: 0.5,
+                h: 0.001,
+            },
+            1920,
+            1080,
+        );
+        assert_eq!(x % 2, 0);
+        assert_eq!(y % 2, 0);
+        assert_eq!(w % 2, 0);
+        assert_eq!(h % 2, 0);
+        assert!(w >= 2 && h >= 2);
+        assert!(x + w <= 1920);
+        assert!(y + h <= 1080);
+    }
+
+    #[test]
     fn test_calculate_encode_plan_scales_sensibly() {
         // Short 10s clip -> plenty of bitrate, stays 1080p60
         let short_plan = calculate_encode_plan(
@@ -781,6 +922,7 @@ mod tests {
             EncodePreset::Discord10Mb,
             AspectMode::Original,
             true,
+            None,
         );
         assert_eq!(short_plan.target_width, 1920);
         assert_eq!(short_plan.target_height, 1080);
@@ -796,9 +938,36 @@ mod tests {
             EncodePreset::Discord10Mb,
             AspectMode::Original,
             true,
+            None,
         );
         assert_eq!(long_plan.target_height, 720);
         assert_eq!(long_plan.target_fps, 30);
+
+        // 100 MB Nitro & Custom MB presets
+        let nitro_plan = calculate_encode_plan(
+            90.0,
+            1920,
+            1080,
+            60.0,
+            EncodePreset::Discord100Mb,
+            AspectMode::Original,
+            true,
+            None,
+        );
+        assert_eq!(nitro_plan.target_height, 1080);
+        assert_eq!(nitro_plan.target_fps, 60);
+
+        let custom_plan = calculate_encode_plan(
+            20.0,
+            1920,
+            1080,
+            60.0,
+            EncodePreset::Custom,
+            AspectMode::Original,
+            true,
+            Some(15.0),
+        );
+        assert!(custom_plan.estimated_mb > 10.0 && custom_plan.estimated_mb < 16.0);
 
         // Vertical 9:16 modes -> 9:16 dimensions
         let crop_plan = calculate_encode_plan(
@@ -809,6 +978,7 @@ mod tests {
             EncodePreset::Discord10Mb,
             AspectMode::Vertical916Crop,
             true,
+            None,
         );
         assert_eq!(crop_plan.target_width * 16, crop_plan.target_height * 9);
 
@@ -820,6 +990,7 @@ mod tests {
             EncodePreset::Discord10Mb,
             AspectMode::Vertical916Blur,
             true,
+            None,
         );
         assert_eq!(blur_plan.target_width * 16, blur_plan.target_height * 9);
     }
@@ -882,15 +1053,17 @@ mod tests {
         let enc = EncoderKind::from_preference("auto", &encoders);
         println!("Detected encoders: {:?}, chosen: {:?}", encoders, enc);
 
-        // 1. Encode 16:9 under Discord 10 MB
+        // 1. Encode 16:9 under Custom 15 MB
         let req_orig = EncodeRequest {
             source_path: meta.path.clone(),
             start_secs: 0.5,
             end_secs: 4.5,
-            preset: EncodePreset::Discord10Mb,
+            preset: EncodePreset::Custom,
             aspect: AspectMode::Original,
             audio_indices: vec![0, 1],
             copy_to_clipboard: false,
+            custom_target_mb: Some(15.0),
+            vertical_layout: None,
         };
         let res_orig = encode_clip(
             None,
@@ -904,13 +1077,30 @@ mod tests {
         .await
         .expect("16:9 encode");
         println!(
-            "16:9 output: {} ({} bytes, encoder={}, retried={})",
+            "16:9 custom 15MB output: {} ({} bytes, encoder={}, retried={})",
             res_orig.output_path, res_orig.size_bytes, res_orig.encoder_used, res_orig.retried
         );
         assert!(res_orig.size_bytes > 10_000);
-        assert!(res_orig.size_bytes <= 10 * 1024 * 1024);
+        assert!(res_orig.size_bytes <= (15.5 * 1024.0 * 1024.0) as u64);
 
-        // 2. Encode 9:16 Center Crop under Discord 10 MB
+        // 2. Encode 9:16 Dual-Box Center Crop (gameplay + top cam/minimap vstack) under Discord 10 MB
+        let dual_layout_top = VerticalLayout {
+            main_crop: NormalizedRect {
+                x: 0.30,
+                y: 0.0,
+                w: 0.40,
+                h: 1.0,
+            },
+            overlay_enabled: true,
+            overlay_crop: NormalizedRect {
+                x: 0.02,
+                y: 0.02,
+                w: 0.20,
+                h: 0.25,
+            },
+            overlay_position: OverlayPosition::Top,
+            overlay_height_ratio: 0.28,
+        };
         let req_crop = EncodeRequest {
             source_path: meta.path.clone(),
             start_secs: 0.0,
@@ -919,6 +1109,8 @@ mod tests {
             aspect: AspectMode::Vertical916Crop,
             audio_indices: vec![0, 1],
             copy_to_clipboard: false,
+            custom_target_mb: None,
+            vertical_layout: Some(dual_layout_top),
         };
         let res_crop = encode_clip(
             None,
@@ -930,9 +1122,9 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         )
         .await
-        .expect("9:16 crop encode");
+        .expect("9:16 dual crop encode");
         println!(
-            "9:16 crop output: {} ({} bytes, encoder={})",
+            "9:16 dual-box crop output: {} ({} bytes, encoder={})",
             res_crop.output_path, res_crop.size_bytes, res_crop.encoder_used
         );
         assert!(res_crop.size_bytes > 10_000);
@@ -941,7 +1133,24 @@ mod tests {
         let crop_meta = probe_clip(&paths, Path::new(&res_crop.output_path)).expect("probe 9:16 crop");
         assert!(crop_meta.height > crop_meta.width, "expected vertical 9:16 crop output");
 
-        // 3. Encode 9:16 Blurred Background under Discord 10 MB
+        // 3. Encode 9:16 Blurred Background with bottom cam/minimap overlay under Discord 10 MB
+        let dual_layout_bottom = VerticalLayout {
+            main_crop: NormalizedRect {
+                x: 0.34,
+                y: 0.0,
+                w: 0.32,
+                h: 1.0,
+            },
+            overlay_enabled: true,
+            overlay_crop: NormalizedRect {
+                x: 0.02,
+                y: 0.68,
+                w: 0.24,
+                h: 0.28,
+            },
+            overlay_position: OverlayPosition::Bottom,
+            overlay_height_ratio: 0.28,
+        };
         let req_blur = EncodeRequest {
             source_path: meta.path.clone(),
             start_secs: 0.0,
@@ -950,6 +1159,8 @@ mod tests {
             aspect: AspectMode::Vertical916Blur,
             audio_indices: vec![0, 1],
             copy_to_clipboard: false,
+            custom_target_mb: None,
+            vertical_layout: Some(dual_layout_bottom),
         };
         let res_blur = encode_clip(
             None,

@@ -4,9 +4,36 @@ export type EncodePreset =
   | "discord_10mb"
   | "discord_25mb"
   | "discord_50mb"
+  | "discord_100mb"
+  | "custom"
   | "lossless_trim";
 
 export type AspectMode = "original" | "vertical916_crop" | "vertical916_blur";
+
+export type OverlayPosition = "top" | "bottom";
+
+export interface NormalizedRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface VerticalLayout {
+  mainCrop: NormalizedRect;
+  overlayEnabled: boolean;
+  overlayCrop: NormalizedRect;
+  overlayPosition: OverlayPosition;
+  overlayHeightRatio: number;
+}
+
+export const DEFAULT_VERTICAL_LAYOUT: VerticalLayout = {
+  mainCrop: { x: 0.34, y: 0.0, w: 0.32, h: 1.0 },
+  overlayEnabled: false,
+  overlayCrop: { x: 0.02, y: 0.68, w: 0.24, h: 0.28 },
+  overlayPosition: "top",
+  overlayHeightRatio: 0.28,
+};
 
 export interface AppSettings {
   watchDirs: string[];
@@ -85,6 +112,8 @@ export interface EncodeRequest {
   aspect: AspectMode;
   audioIndices: number[];
   copyToClipboard: boolean;
+  customTargetMb?: number;
+  verticalLayout?: VerticalLayout;
 }
 
 export interface EncodeProgressEvent {
@@ -107,4 +136,12 @@ export interface DownloadProgressPayload {
   downloadedMb: number;
   totalMb: number;
   status: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  notes: string;
 }

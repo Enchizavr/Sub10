@@ -17,6 +17,9 @@
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9?style=for-the-badge" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-f97316?style=for-the-badge" alt="Rust + Tauri v2" />
+    <a href="https://www.donationalerts.com/r/enchizavr">
+      <img src="https://img.shields.io/badge/Donate-DonationAlerts-f59e0b?style=for-the-badge" alt="Support on DonationAlerts" />
+    </a>
   </p>
 
   <h3>
@@ -58,9 +61,11 @@ Gamers record hundreds of gigabytes of replays with **OBS Replay Buffer**, **NVI
 
 - **Instant `<10 MB` Discord Compression:** Computes exact video & audio bitrates for your trimmed duration, automatically scales resolution/FPS when needed so long clips stay sharp instead of turning into pixel soup, and runs a **size-guard retry** if hardware VBR ever overshoots `9.95 MB`.
 - **Zero-Friction `Ctrl+V` Clipboard:** Writes the exported `.mp4` straight to the Windows clipboard (`CF_HDROP`) — just hit `Ctrl+V` in Discord, Telegram, or Explorer.
-- **Two 9:16 Vertical Modes for TikTok / Shorts:**
-  - **9:16 Crop:** Clean full-screen center crop that trims the left/right edges with a live safe-zone guide.
-  - **9:16 Blur:** Keeps the full 16:9 gameplay frame centered over a smooth blurred background.
+- **Interactive Dual-Box 9:16 Editor (TikTok / YouTube Shorts):**
+  - **9:16 Crop:** Drag & resize the main **Gameplay** crop box plus an optional second **Cam / Minimap** box (`Top` or `Bottom` split stack) with 1-click corner presets (`Facecam BL`, `Minimap TL`, `Minimap BR`).
+  - **9:16 Blur:** Keeps the full 16:9 gameplay frame centered over a smooth blurred background (with optional **Cam / Minimap** overlay).
+- **Flexible Size Presets:** `Discord <10 MB` (Free), `25 MB` (Basic), `50 MB` (Nitro), `100 MB` (Max), **`Custom MB`** (`1`–`500 MB`), and `Lossless Trim`.
+- **Built-in Update Checker & Support:** Checks GitHub Releases for new versions and includes direct links in the About modal.
 - **OBS Multi-Track Audio Mixer:** Detects every embedded audio stream (`Track 1 Game`, `Track 2 Mic`, etc.) and mixes selected tracks via `amix` with `normalize=0` so nobody's voice gets quieted.
 - **GPU Hardware Acceleration:** Automatically benchmarks and uses NVIDIA `h264_nvenc`, AMD `h264_amf`, or Intel `h264_qsv` (with automatic `libx264` CPU fallback).
 - **Handles `.mkv`, `HEVC`, and `AV1`:** Instant lossless `.mkv` → `.mp4` remux for preview scrubbing plus automatic proxy fallback if WebView2 cannot decode a codec natively.
@@ -123,12 +128,14 @@ pnpm tauri build
 ## Roadmap
 
 - [x] **v0.1.0:** Tray + folder watcher (`OBS`, `ShadowPlay`, `ReLive`, `Steam`, `Medal`), `<10 MB` / `25 MB` / `50 MB` / `Lossless` presets, OBS multi-track audio mixer, `9:16 Crop` & `9:16 Blur`, `CF_HDROP` clipboard paste, Recycle Bin cleanup.
-- [ ] **v0.2.0:** Interactive dual-box `9:16` editor (draggable gameplay crop + separate webcam/minimap overlay box).
-- [ ] **v0.3.0:** Custom target-size presets, trim history, in-app auto-updater.
+- [x] **v0.2.0:** Interactive dual-box `9:16` editor (draggable gameplay crop + separate webcam/minimap overlay box), `100 MB` & `Custom MB` presets, built-in update checker, DonationAlerts support.
+- [ ] **v0.3.0:** Trim history, multi-clip queue, and one-click in-app auto-installer.
 
 ---
 
 ## Contributing & Support
 
 Contributions, bug reports, and feature ideas are very welcome!
-If **Sub10** saves you time and hard drive space, consider giving the repo a **⭐ Star** on GitHub so more gamers can find it.
+If **Sub10** saves you time and hard drive space:
+- Give the repo a **⭐ Star** on GitHub so more gamers can find it.
+- Support development on [DonationAlerts](https://www.donationalerts.com/r/enchizavr).

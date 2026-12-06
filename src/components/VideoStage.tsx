@@ -1,7 +1,12 @@
 import { Pause, Play, Upload, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatTimecode } from "../api";
-import type { AspectMode, ClipMetadata } from "../types";
+import type {
+  AspectMode,
+  ClipMetadata,
+  NormalizedRect,
+  VerticalLayout,
+} from "../types";
 
 interface VideoStageProps {
   metadata: ClipMetadata | null;
@@ -14,12 +19,67 @@ interface VideoStageProps {
   currentTime: number;
   isPlaying: boolean;
   aspect: AspectMode;
+  verticalLayout: VerticalLayout;
+  onChangeVerticalLayout: (next: VerticalLayout) => void;
   isDraggingFile: boolean;
   onTimeUpdate: (time: number) => void;
   onPlayingChange: (playing: boolean) => void;
   onRequestProxy: () => void;
   onOpenFile: () => void;
   videoRef: React.RefObject<HTMLVideoElement | null>;
+}
+
+type BoxId = "mainCrop" | "overlayCrop";
+type HandleKind = "move" | "nw" | "ne" | "sw" | "se";
+
+interface DragState {
+  box: BoxId;
+  handle: HandleKind;
+  startX: number;
+  startY: number;
+  initial: NormalizedRect;
+}
+
+const MIN_BOX_SIZE = 0.1;
+
+function clampRectUpdate(
+  initial: NormalizedRect,
+  handle: HandleKind,
+  dx: number,
+  dy: number
+): NormalizedRect {
+  let { x, y, w, h } = initial;
+
+  if (handle === "move") {
+    x = Math.min(1 - w, Math.max(0, x + dx));
+    y = Math.min(1 - h, Math.max(0, y + dy));
+    return { x, y, w, h };
+  }
+
+  let left = x;
+  let top = y;
+  let right = x + w;
+  let bottom = y + h;
+
+  if (handle === "nw" || handle === "sw") {
+    left = Math.min(right - MIN_BOX_SIZE, Math.max(0, left + dx));
+  }
+  if (handle === "ne" || handle === "se") {
+    right = Math.max(left + MIN_BOX_SIZE, Math.min(1, right + dx));
+  }
+  if (handle === "nw" || handle === "ne") {
+    top = Math.min(bottom - MIN_BOX_SIZE, Math.max(0, top + dy));
+  }
+  if (handle === "sw" || handle === "se") {
+    bottom = Math.max(top + MIN_BOX_SIZE, Math.min(1, bottom + dy));
+  }
+
+  return {
+    x: left,
+    y: top,
+    w: right - left,
+    h: bottom - top,
+  };
 }
 
 export function VideoStage({
@@ -33,6 +93,8 @@ export function VideoStage({
   currentTime,
   isPlaying,
   aspect,
+  verticalLayout,
+  onChangeVerticalLayout,
   isDraggingFile,
   onTimeUpdate,
   onPlayingChange,
@@ -43,6 +105,10 @@ export function VideoStage({
   const [volume, setVolume] = useState(0.85);
   const [muted, setMuted] = useState(false);
   const proxyRequestedRef = useRef<string | null>(null);
+
+  const stageWrapRef = useRef<HTMLDivElement | null>(null);
+  const [wrapSize, setWrapSize] = useState({ w: 0, h: 0 });
+  const [dragState, setDragState] = useState<DragState | null>(null);
 
   useEffect(() => {
     proxyRequestedRef.current = null;
@@ -55,7 +121,61 @@ export function VideoStage({
     vid.muted = muted;
   }, [volume, muted, videoRef, previewUrl]);
 
+  // Measure available video stage container so the overlay box aligns 1:1 with actual video pixels
+  useEffect(() => {
+    const el = stageWrapRef.current;
+    if (!el) return;
+    const update = () => {
+      setWrapSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [metadata?.path, previewUrl]);
+
+  const videoAspect =
+    metadata && metadata.width > 0 && metadata.height > 0
+      ? metadata.width / metadata.height
+      : 16 / 9;
+
+  let fitW = wrapSize.w;
+  let fitH = wrapSize.h;
+  if (wrapSize.w > 0 && wrapSize.h > 0) {
+    if (wrapSize.w / wrapSize.h > videoAspect) {
+      fitH = wrapSize.h;
+      fitW = Math.round(fitH * videoAspect);
+    } else {
+      fitW = wrapSize.w;
+      fitH = Math.round(fitW / videoAspect);
+    }
+  }
+
+  useEffect(() => {
+    if (!dragState || fitW <= 0 || fitH <= 0) return;
+
+    const onMove = (e: MouseEvent) => {
+      const dx = (e.clientX - dragState.startX) / fitW;
+      const dy = (e.clientY - dragState.startY) / fitH;
+      const updated = clampRectUpdate(dragState.initial, dragState.handle, dx, dy);
+      onChangeVerticalLayout({
+        ...verticalLayout,
+        [dragState.box]: updated,
+      });
+    };
+
+    const onUp = () => setDragState(null);
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [dragState, fitW, fitH, verticalLayout, onChangeVerticalLayout]);
+
   const togglePlay = () => {
+    if (dragState) return;
     const vid = videoRef.current;
     if (!vid || !previewUrl) return;
     if (vid.paused) {
@@ -67,6 +187,78 @@ export function VideoStage({
       vid.pause();
     }
   };
+
+  const startDrag = (
+    e: React.MouseEvent,
+    box: BoxId,
+    handle: HandleKind
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setDragState({
+      box,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      initial: verticalLayout[box],
+    });
+  };
+
+  const renderInteractiveBox = (
+    box: BoxId,
+    rect: NormalizedRect,
+    label: string,
+    accent: "indigo" | "emerald"
+  ) => {
+    const borderCls =
+      accent === "indigo"
+        ? "border-indigo-400 bg-indigo-500/10"
+        : "border-emerald-400 bg-emerald-500/15";
+    const badgeCls =
+      accent === "indigo" ? "bg-indigo-600" : "bg-emerald-600";
+    const handleCls =
+      accent === "indigo"
+        ? "bg-indigo-400 border-slate-950"
+        : "bg-emerald-400 border-slate-950";
+
+    const corners: { kind: HandleKind; pos: string; cursor: string }[] = [
+      { kind: "nw", pos: "-top-1.5 -left-1.5", cursor: "cursor-nwse-resize" },
+      { kind: "ne", pos: "-top-1.5 -right-1.5", cursor: "cursor-nesw-resize" },
+      { kind: "sw", pos: "-bottom-1.5 -left-1.5", cursor: "cursor-nesw-resize" },
+      { kind: "se", pos: "-bottom-1.5 -right-1.5", cursor: "cursor-nwse-resize" },
+    ];
+
+    return (
+      <div
+        onMouseDown={(e) => startDrag(e, box, "move")}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          left: `${rect.x * 100}%`,
+          top: `${rect.y * 100}%`,
+          width: `${rect.w * 100}%`,
+          height: `${rect.h * 100}%`,
+        }}
+        className={`absolute border-2 rounded-md cursor-move select-none z-20 transition-colors ${borderCls}`}
+        title="Drag to move or pull corners to resize"
+      >
+        <div
+          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider text-white shadow pointer-events-none ${badgeCls}`}
+        >
+          {label}
+        </div>
+
+        {corners.map((c) => (
+          <div
+            key={c.kind}
+            onMouseDown={(e) => startDrag(e, box, c.kind)}
+            className={`absolute w-3 h-3 rounded-full border-2 shadow ${c.pos} ${c.cursor} ${handleCls}`}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const mainCrop = verticalLayout.mainCrop;
 
   return (
     <div className="relative flex-1 min-h-0 bg-[#07090d] rounded-xl border border-[#1f2636] overflow-hidden flex flex-col">
@@ -85,10 +277,13 @@ export function VideoStage({
             <Upload className="w-6 h-6 text-indigo-400" />
           </div>
           <h2 className="text-base font-semibold text-slate-200">
-            {isLoading ? "Preparing clip preview..." : "Pick a clip from the left or drop a video"}
+            {isLoading
+              ? "Preparing clip preview..."
+              : "Pick a clip from the left or drop a video"}
           </h2>
           <p className="text-xs text-slate-400 mt-1.5 max-w-sm">
-            Supports MP4, MKV, MOV, WebM from OBS Replay Buffer, NVIDIA ShadowPlay, AMD ReLive, and Steam.
+            Supports MP4, MKV, MOV, WebM from OBS Replay Buffer, NVIDIA
+            ShadowPlay, AMD ReLive, and Steam.
           </p>
           {!isLoading && (
             <button
@@ -103,60 +298,112 @@ export function VideoStage({
       ) : (
         <>
           <div
-            className="relative flex-1 min-h-0 flex items-center justify-center bg-black cursor-pointer group"
+            ref={stageWrapRef}
+            className="relative flex-1 min-h-0 flex items-center justify-center bg-black cursor-pointer group overflow-hidden"
             onClick={togglePlay}
           >
-            <video
-              ref={videoRef}
-              key={previewUrl}
-              src={previewUrl}
-              poster={posterUrl}
-              className="max-w-full max-h-full object-contain"
-              playsInline
-              onPlay={() => onPlayingChange(true)}
-              onPause={() => onPlayingChange(false)}
-              onTimeUpdate={(e) => {
-                const vid = e.currentTarget;
-                if (vid.currentTime >= trimEnd && !vid.paused) {
-                  vid.currentTime = trimStart;
-                }
-                onTimeUpdate(vid.currentTime);
-              }}
-              onError={() => {
-                if (
-                  metadata &&
-                  !isProxy &&
-                  proxyRequestedRef.current !== metadata.path
-                ) {
-                  proxyRequestedRef.current = metadata.path;
-                  onRequestProxy();
-                }
-              }}
-            />
+            <div
+              className="relative flex items-center justify-center"
+              style={
+                fitW > 0 && fitH > 0
+                  ? { width: `${fitW}px`, height: `${fitH}px` }
+                  : { width: "100%", height: "100%" }
+              }
+            >
+              <video
+                ref={videoRef}
+                key={previewUrl}
+                src={previewUrl}
+                poster={posterUrl}
+                className="w-full h-full object-contain"
+                playsInline
+                onPlay={() => onPlayingChange(true)}
+                onPause={() => onPlayingChange(false)}
+                onTimeUpdate={(e) => {
+                  const vid = e.currentTarget;
+                  if (vid.currentTime >= trimEnd && !vid.paused) {
+                    vid.currentTime = trimStart;
+                  }
+                  onTimeUpdate(vid.currentTime);
+                }}
+                onError={() => {
+                  if (
+                    metadata &&
+                    !isProxy &&
+                    proxyRequestedRef.current !== metadata.path
+                  ) {
+                    proxyRequestedRef.current = metadata.path;
+                    onRequestProxy();
+                  }
+                }}
+              />
 
-            {/* 9:16 crop / blur preview indicators */}
-            {aspect === "vertical916_crop" && (
-              <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden">
-                <div className="h-[88%] aspect-[9/16] border-2 border-indigo-400/90 rounded-lg shadow-[0_0_0_9999px_rgba(0,0,0,0.6)] flex items-end justify-center pb-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-600/90 text-white">
-                    9:16 Center Crop
+              {/* Subtle darkened scrim outside Box 1 when 9:16 Crop is active */}
+              {aspect === "vertical916_crop" && (
+                <div className="absolute inset-0 pointer-events-none z-10">
+                  <div
+                    className="absolute inset-y-0 left-0 bg-black/55"
+                    style={{ width: `${mainCrop.x * 100}%` }}
+                  />
+                  <div
+                    className="absolute inset-y-0 right-0 bg-black/55"
+                    style={{
+                      width: `${Math.max(0, (1 - mainCrop.x - mainCrop.w) * 100)}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute top-0 bg-black/55"
+                    style={{
+                      left: `${mainCrop.x * 100}%`,
+                      width: `${mainCrop.w * 100}%`,
+                      height: `${mainCrop.y * 100}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute bottom-0 bg-black/55"
+                    style={{
+                      left: `${mainCrop.x * 100}%`,
+                      width: `${mainCrop.w * 100}%`,
+                      height: `${Math.max(0, (1 - mainCrop.y - mainCrop.h) * 100)}%`,
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Box 1: Gameplay Crop */}
+              {aspect === "vertical916_crop" &&
+                renderInteractiveBox("mainCrop", mainCrop, "Gameplay", "indigo")}
+
+              {/* Box 2: Cam / Minimap Overlay (in both Crop & Blur 9:16 modes) */}
+              {(aspect === "vertical916_crop" ||
+                aspect === "vertical916_blur") &&
+                verticalLayout.overlayEnabled &&
+                renderInteractiveBox(
+                  "overlayCrop",
+                  verticalLayout.overlayCrop,
+                  `Cam / Minimap · ${
+                    verticalLayout.overlayPosition === "top" ? "Top" : "Bottom"
+                  }`,
+                  "emerald"
+                )}
+
+              {aspect === "vertical916_blur" && (
+                <div className="absolute top-3 right-3 pointer-events-none z-20">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-600/90 border border-indigo-400/40 text-white shadow">
+                    9:16 Blurred Background
                   </span>
                 </div>
-              </div>
-            )}
-
-            {aspect === "vertical916_blur" && (
-              <div className="absolute top-3 right-3 pointer-events-none">
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-600/90 border border-indigo-400/40 text-white shadow">
-                  9:16 Blurred Background
-                </span>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Center play/pause badge on hover or when paused */}
             <div
-              className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity ${
-                isPlaying ? "opacity-0 group-hover:opacity-100" : "opacity-100"
+              className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity z-10 ${
+                aspect !== "original"
+                  ? "opacity-0"
+                  : isPlaying
+                  ? "opacity-0 group-hover:opacity-100"
+                  : "opacity-100"
               }`}
             >
               <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm border border-white/15 flex items-center justify-center text-white">
@@ -169,7 +416,7 @@ export function VideoStage({
             </div>
 
             {isLoading && (
-              <div className="absolute inset-0 bg-black/70 flex items-center justify-center text-xs text-slate-200">
+              <div className="absolute inset-0 z-30 bg-black/70 flex items-center justify-center text-xs text-slate-200">
                 Preparing preview...
               </div>
             )}
