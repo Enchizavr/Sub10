@@ -129,9 +129,15 @@ export function VideoStage({
       setWrapSize({ w: el.clientWidth, h: el.clientHeight });
     };
     update();
+    const raf = requestAnimationFrame(update);
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener("resize", update);
+    };
   }, [metadata?.path, previewUrl]);
 
   const videoAspect =
